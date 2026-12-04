@@ -557,12 +557,14 @@
     if (route.path !== '/tasks/maps' || (m !== raid.mapId && m !== raid.siteMap)) {
       moved = true;
       await r.replace({ path: '/tasks/maps', query: { map: raid.mapId } });
-      if (await until(() => liveMaps().length > 0, 10000, null)) {
-        // The site may rewrite a merged id; remembering it avoids re-navigating every time.
-        raid.siteMap = r.currentRoute.value.query.map;
-      }
+      // Coming from any other page the site loads /tasks/maps as a new document (it keeps its analytics off the map
+      // page): this document is going away, and the app replays the raid in the new one when it posts chad-ready.
+      if (r.currentRoute.value.path !== '/tasks/maps') return;
     }
-    if (!liveMaps().length) return log('tracker: raid map did not load');
+    // A fresh document mounts its map only after the map list has loaded.
+    if (!(await until(() => liveMaps().length > 0, 10000, null))) return log('tracker: raid map did not load');
+    // The site may rewrite a merged id; remembering it avoids re-navigating every time.
+    raid.siteMap = r.currentRoute.value.query.map;
     if (moved || !raid.fs) {
       raid.fs = true;
       await openFullscreen();

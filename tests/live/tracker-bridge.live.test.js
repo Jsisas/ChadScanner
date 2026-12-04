@@ -38,9 +38,46 @@ async function visit(url = START_URL) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addInitScript(() => {
     window.__ipc = [];
-    window.ipc = { postMessage: (m) => window.__ipc.push(m) };
+    window.ipc = {
+      postMessage: (m) => {
+        window.__ipc.push(m);
+        // The app answers chad-ready by replaying the running raid, after the bridge has finished loading.
+        if (m === 'chad-ready') setTimeout(() => window.__chadReplay && window.__chadReplay());
+      },
+    };
   });
   await context.addInitScript(SCRIPT);
+  // The app's side of a page (re)load (src/tracker.rs `TrackerPage::replay`, run by src/win/tracker.rs `drain` on
+  // chad-ready): the running raid's calls, newest kept per kind, run again in the fresh document. The site loads
+  // /tasks/maps as a new document when coming from any other page, so every raid start from another page relies on it.
+  // The tests' calls to __chad stand for the app's; the record lives in sessionStorage, which outlives the document.
+  await context.addInitScript(() => {
+    const c = window.__chad;
+    if (!c) return;
+    const KEY = 'chadTestRaid';
+    const load = () => JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    const save = (r) => (r ? sessionStorage.setItem(KEY, JSON.stringify(r)) : sessionStorage.removeItem(KEY));
+    const { raid, raidExtracts, here, raidEnd } = c;
+    window.__chadReplay = () => {
+      const r = load();
+      if (!r) return;
+      raid(...r.map);
+      if (r.extracts) raidExtracts(...r.extracts);
+      if (r.here) here(r.here);
+    };
+    c.raid = (...a) => (save({ map: a, extracts: null, here: null }), raid(...a));
+    c.raidExtracts = (...a) => {
+      const r = load();
+      if (r) save({ ...r, extracts: a });
+      return raidExtracts(...a);
+    };
+    c.here = (p) => {
+      const r = load();
+      if (r) save({ ...r, here: p });
+      return here(p);
+    };
+    c.raidEnd = () => (save(null), raidEnd());
+  });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
