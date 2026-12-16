@@ -87,6 +87,29 @@ fn fetch_all_merges_tracker_tasks_and_caches_every_body() {
     assert_eq!(load_cached(&dir, Mode::Pve).unwrap().tasks["overlay_only"].name, "Overlay Only");
 }
 
+#[test]
+fn prune_strings_keeps_task_and_mode_task_names_only() {
+    let raw = serde_json::json!({
+        "data": {
+            "strings": {
+                "@tt:overlay:/tasks/overlay_only/name": "Overlay Only",
+                "@tt:overlay:/modes/pve/tasks/mode_only/name": "Cut Down to the Root",
+                "@tt:overlay:/modes/pve/maps/customs/name": "Customs",
+                "@tt:overlay:/tasks//name": "Empty Id",
+                "@tt:overlay:/tasks/overlay_only/trader/name": "Jaeger",
+                "@tt:overlay:/tasks/overlay_only/wikiLink": "https://example.invalid",
+                "@tt:regular:maps:x Name": "Customs"
+            }
+        },
+        "dataOverlay": {"version": "2"}
+    });
+    let pruned = prune_strings(&serde_json::to_vec(&raw).unwrap()).unwrap();
+    let parsed = tracker_strings(&pruned);
+    assert_eq!(parsed.len(), 2, "kept keys: {parsed:?}");
+    assert_eq!(parsed["@tt:overlay:/tasks/overlay_only/name"], "Overlay Only");
+    assert_eq!(parsed["@tt:overlay:/modes/pve/tasks/mode_only/name"], "Cut Down to the Root");
+}
+
 /// tasks-core answering with a switchable `x-overlay-version` header (none when `None`).
 fn versioned_server(version: Arc<Mutex<Option<&'static str>>>) -> MockServer {
     catalog_server(

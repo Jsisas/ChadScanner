@@ -99,7 +99,10 @@
     }
     return null;
   };
-  const layerToggle = (toolbar) => toolbar.querySelector('[data-testid="map-layers-toggle"]');
+  const layerToggle = (toolbar) =>
+    toolbar.querySelector('[data-testid="map-layers-toggle"]') ||
+    toolbar.parentElement?.querySelector('[data-testid="map-layers-toggle"]') ||
+    null;
   const layerPanel = (toolbar) => {
   const id = layerToggle(toolbar)?.getAttribute('aria-controls');
   return id ? document.getElementById(id) : null;
@@ -115,6 +118,7 @@
     return layerQueue;
   };
   const expanded = (toggle) => toggle.getAttribute('aria-expanded') === 'true';
+  const layerOn = (r) => (r.getAttribute('aria-checked') ?? r.getAttribute('aria-pressed')) === 'true';
   async function setLayersNow(toolbar, want) {
     if (!toolbar.isConnected) return;
     const toggle = layerToggle(toolbar);
@@ -124,19 +128,34 @@
       const wasOpen = expanded(toggle);
       if (!wasOpen) {
         toggle.click();
-        const ok = await until(() => layerRow(toolbar, 'pmc') || layerRow(toolbar, 'spawns'), 2000, null);
+        const ok = await until(() => layerPanel(toolbar), 2000, null);
         if (!ok) {
           log('tracker: map layers panel did not open');
           if (expanded(toggle)) toggle.click();
           return;
         }
       }
+      if (!layerRow(toolbar, 'pmc') && !layerRow(toolbar, 'spawns')) {
+        const layersTab = [...(layerPanel(toolbar)?.querySelectorAll('[role="tab"]') || [])].find((t) =>
+          /\blayers\b/i.test(t.textContent || ''),
+        );
+        if (layersTab && layersTab.getAttribute('aria-selected') !== 'true') layersTab.click();
+        const ok = await until(() => layerRow(toolbar, 'pmc') || layerRow(toolbar, 'spawns'), 2000, null);
+        if (!ok) {
+          log('tracker: map layers panel did not open');
+          if (!wasOpen && expanded(toggle)) toggle.click();
+          return;
+        }
+      }
       for (const k of LAYERS) {
         const r = layerRow(toolbar, k);
-        if (!r || !(k in want) || r.getAttribute('aria-pressed') === String(want[k])) continue;
+        if (!r || !(k in want) || layerOn(r) === !!want[k]) continue;
         r.click();
         // Settle before the next row or job reads it; the row may be re-rendered, so look it up again.
-        await until(() => layerRow(toolbar, k)?.getAttribute('aria-pressed') === String(want[k]), 1000, null);
+        await until(() => {
+          const cur = layerRow(toolbar, k);
+          return cur && layerOn(cur) === !!want[k];
+        }, 1000, null);
       }
       if (!wasOpen && expanded(toggle)) {
         toggle.click();
@@ -458,7 +477,9 @@
     if (tarkovState().mode === m) return;
     if (typeof store.switchGameMode === 'function') await store.switchGameMode(m);
     else store.currentGameMode = m;
-    log('tracker: mode → ' + m);
+    const actual = tarkovState().mode;
+    if (actual === m) log('tracker: mode → ' + m);
+    else log('tracker: mode ' + m + ' unavailable (stayed ' + actual + ')');
     postProgress();
   }
 
@@ -717,7 +738,10 @@
   if (!toggle) return;
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = baseClass(toggle.className);
+  b.className = baseClass(toggle.className)
+    .split(/\s+/)
+    .filter((t) => t && t !== 'w-full')
+    .join(' ');
   b.dataset.chadLayers = '1';
   b.title =
   "Chad mode: your side's extracts and PMC spawns; in raid only your extracts. Change any map layer for the plain TarkovTracker map";
@@ -738,7 +762,8 @@
   }
   refreshAll();
   };
-  toggle.after(b);
+  if (toolbar.contains(toggle)) toggle.after(b);
+  else toolbar.append(b);
   refreshToolbar(toolbar);
   });
   }

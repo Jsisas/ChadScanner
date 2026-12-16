@@ -13,7 +13,8 @@ pub const ENDPOINTS: [&str; 10] =
 /// Cache/body key of TarkovTracker's `tasks-core` (json.tarkov.dev plus tasks only its overlay has; names are `@tt:`
 /// references resolved through `TRACKER_STRINGS`). Optional: kept out of `ENDPOINTS`, which are all required.
 const TRACKER_TASKS: &str = "tt_tasks_core";
-/// Cache/body key of TarkovTracker's `strings` bundle, pruned to task names (`@tt:overlay:/tasks/<id>/name`).
+/// Cache/body key of TarkovTracker's `strings` bundle, pruned to task names
+/// (`@tt:overlay:/tasks/<id>/name` and `@tt:overlay:/modes/<mode>/tasks/<id>/name`).
 /// Optional, like `TRACKER_TASKS`.
 const TRACKER_STRINGS: &str = "tt_strings";
 const REFRESH: Duration = Duration::from_secs(600);
@@ -446,6 +447,20 @@ fn tracker_tasks(body: &[u8]) -> Vec<RawTask> {
         .collect()
 }
 
+fn is_overlay_task_name_key(k: &str) -> bool {
+    let rest = if let Some(r) = k.strip_prefix("@tt:overlay:/tasks/") {
+        r
+    } else if let Some(r) = k.strip_prefix("@tt:overlay:/modes/") {
+        let Some((_, after_tasks)) = r.split_once("/tasks/") else {
+            return false;
+        };
+        after_tasks
+    } else {
+        return false;
+    };
+    matches!(rest.split_once('/'), Some((id, "name")) if !id.is_empty())
+}
+
 /// The `strings` bundle reduced to task names (the full one is ~7 MB), keeping its overlay version for cache checks.
 fn prune_strings(body: &[u8]) -> anyhow::Result<Vec<u8>> {
     let v: Value = serde_json::from_slice(body)?;
@@ -455,7 +470,7 @@ fn prune_strings(body: &[u8]) -> anyhow::Result<Vec<u8>> {
         .ok_or_else(|| anyhow::anyhow!("no `strings` object"))?;
     let kept: serde_json::Map<String, Value> = strings
         .iter()
-        .filter(|(k, v)| k.starts_with("@tt:overlay:/tasks/") && k.ends_with("/name") && v.is_string())
+        .filter(|(k, v)| is_overlay_task_name_key(k) && v.is_string())
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     anyhow::ensure!(!kept.is_empty(), "no task names");

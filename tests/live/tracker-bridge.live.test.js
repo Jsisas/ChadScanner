@@ -322,7 +322,13 @@ test('player, trader and hideout levels are raised in the site store and never l
 test('mode switches the site to the game mode ChadScanner is in', async () => {
   const page = await visit();
   await neededItemsLoaded(page);
-  for (const mode of ['pve', 'seasonal', 'pvp']) {
+  const hasSeasonal = await page.evaluate(() =>
+    [...document.querySelectorAll('button, [role="menuitem"], [role="option"]')].some((el) =>
+      /\bseasonal\b/i.test(el.textContent || ''),
+    ),
+  );
+  const modes = hasSeasonal ? ['pve', 'seasonal', 'pvp'] : ['pve', 'pvp'];
+  for (const mode of modes) {
     await page.app.clear();
     await page.evaluate((m) => window.__chad.mode(m), mode);
     await page.app.until('progress', (p) => p.mode === mode, 60000);
@@ -348,6 +354,27 @@ test('the raid map opens full screen with the Chad layers button, keeps only the
     return panel ? [...panel.querySelectorAll('button[data-layer]')].map((b) => b.dataset.layer) : [];
   });
   for (const layer of ['pmc', 'scav', 'spawns']) assert.ok(rows.includes(layer), `layer row ${layer} in ${rows}`);
+
+  // Chad mode toggles the layer rows through the site's checkbox controls (`aria-checked`, or legacy `aria-pressed`).
+  const waitLayer = (layer, want) =>
+    page.waitForFunction(
+      ([k, expected]) => {
+        const toggle =
+          document.querySelector('[data-testid="map-fullscreen-overlay"] [data-testid="map-layers-toggle"]') ||
+          document.querySelector('[data-testid="map-layers-toggle"]');
+        const panel = toggle && document.getElementById(toggle.getAttribute('aria-controls'));
+        const row = panel?.querySelector(`button[data-layer="${k}"]`);
+        return row && (row.getAttribute('aria-checked') ?? row.getAttribute('aria-pressed')) === expected;
+      },
+      [layer, want],
+      { timeout: 15000 },
+    );
+  await waitLayer('spawns', 'true');
+  const chadBtn = page.locator('[data-testid="map-fullscreen-overlay"] [data-chad-layers]').first();
+  await chadBtn.click();
+  await waitLayer('spawns', 'false');
+  await chadBtn.click();
+  await waitLayer('spawns', 'true');
 
   // Extract badges: the names the bridge matches, and hides the rest by.
   const badges = () =>

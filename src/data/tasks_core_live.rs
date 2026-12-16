@@ -56,7 +56,24 @@ fn live_full_catalog_loads_with_tasks_core_merged_and_caches() {
         "unresolved name: {:?}",
         c.tasks.values().find(|t| t.name.starts_with("@tt:")).map(|t| &t.id)
     );
-    assert_eq!(c.tasks["placeholder_pay_the_fare"].name, "Pay the Fare!");
+    let raw_tasks = std::fs::read(cache_file(&dir, Mode::Pve, TRACKER_TASKS)).expect("read cached tasks-core");
+    let tt_ids: Vec<String> = data(&raw_tasks)
+        .expect("cached tasks-core JSON")["tasks"]
+        .as_array()
+        .expect("`tasks` array")
+        .iter()
+        .filter(|t| t["name"].as_str().is_some_and(|n| n.starts_with("@tt:")))
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect();
+    assert!(!tt_ids.is_empty(), "expected at least one @tt:-named task in live tasks-core");
+    for id in &tt_ids {
+        let task = c.tasks.get(id).unwrap_or_else(|| panic!("@tt: task {id} missing from merged catalog"));
+        assert!(
+            !task.name.is_empty() && !task.name.starts_with("@tt:") && task.name != *id,
+            "task {id} name not resolved: {:?}",
+            task.name
+        );
+    }
     let again = load_cached(&dir, Mode::Pve).expect("what was cached loads offline");
     assert_eq!(again.tasks.len(), c.tasks.len());
 }
